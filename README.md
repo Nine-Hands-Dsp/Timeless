@@ -6,6 +6,8 @@ Delay VST3 (Windows et macOS) qui réunit en un seul rack les douze delays les p
   <a href="https://github.com/Nine-Hands-Dsp/Timeless/releases/latest/download/Timeless-VST3-Windows.zip"><img alt="Télécharger pour Windows" src="https://img.shields.io/badge/%E2%AC%87%20T%C3%A9l%C3%A9charger-Windows-0078D6?style=for-the-badge"></a>
   <a href="https://github.com/Nine-Hands-Dsp/Timeless/releases/latest/download/Timeless-VST3-macOS.zip"><img alt="Télécharger pour macOS" src="https://img.shields.io/badge/%E2%AC%87%20T%C3%A9l%C3%A9charger-macOS-111111?style=for-the-badge&logo=apple&logoColor=white"></a>
   <br>
+  <a href="https://github.com/Nine-Hands-Dsp/Timeless/releases/latest/download/Timeless-Notice.pdf"><img alt="Télécharger la notice (PDF)" src="https://img.shields.io/badge/%F0%9F%93%96%20Notice-PDF-919496?style=for-the-badge"></a>
+  <br>
   <a href="https://github.com/Nine-Hands-Dsp/Timeless/releases/latest"><img alt="Dernière version" src="https://img.shields.io/github/v/release/Nine-Hands-Dsp/Timeless?label=derni%C3%A8re%20version&color=ffa040"></a>
 </p>
 
@@ -60,6 +62,6 @@ cmake -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build --config Release
 ```
 
-`tools/render` compile le plugin sous Linux, vérifie le moteur (temps de chaque machine, niveau, stabilité à 120 %, charge, bypass) et exporte des captures ; `TimelessRender analyse` mesure la perte par répétition et le repliement des saturations.
+`tools/manual.py` génère la notice PDF à partir des captures de `tools/render`. `tools/render` compile le plugin sous Linux, vérifie le moteur (temps de chaque machine, niveau, stabilité à 120 %, charge, bypass) et exporte des captures ; `TimelessRender analyse` mesure la perte par répétition et le repliement des saturations.
 
 Interface : anti-gel v2 (rendu logiciel sous Windows, aucun calcul lourd dans `paint`, chien de garde), aucun appel à l'hôte depuis le thread audio.

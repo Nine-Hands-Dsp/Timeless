@@ -261,6 +261,7 @@ int main (int argc, char** argv)
         for (int i = 0; i < 4; ++i) ed.timerCallback();
         ed.statusTime = -10; ed.statusAlpha = 0;
         snap (ed, name, 2.0f);
+        if (name == "timeless_space_tape.png") { ed.showStatus ("FEEDBACK  72.0 %"); ed.statusAlpha = 1.0f; snap (ed, "timeless_status.png", 2.0f); }
     };
     shot (1, "timeless_space_tape.png", {});
     shot (8, "timeless_memory_lane.png", {});
