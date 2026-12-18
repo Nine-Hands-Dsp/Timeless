@@ -3,6 +3,27 @@
 #include "NineHandsStatusText.h"
 #include "BinaryData.h"
 
+// ---- niveaux des vu-metres (NINE HANDS | DSP) ---------------------------------------------------------------
+// Lit le niveau crete accumule par le thread audio depuis la derniere image. REAPER envoie l'audio par paquets :
+// une image sans paquet recu lisait 0 et faisait retomber le vu-metre, qui remontait a l'image suivante
+// (scintillement). -1 = aucun bloc audio depuis la derniere lecture : on redonne la derniere valeur recue
+// pendant ~5 images (~165 ms), puis 0 (transport arrete, piste muette).
+#include <unordered_map>
+#include <atomic>
+static float nhTakeLevel (std::atomic<float>& a)
+{
+    struct Hold { float last = 0.0f; int idle = 0; };
+    static auto* holds = new std::unordered_map<const void*, Hold>();      // thread de messages uniquement, jamais detruit
+    auto& h = (*holds)[(const void*) &a];
+    const float v = a.exchange (-1.0f);
+    if (v >= 0.0f) { h.last = v; h.idle = 0; return v; }
+    if (++h.idle < 5) return h.last;
+    h.last = 0.0f;
+    return 0.0f;
+}
+// --------------------------------------------------------------------------------------------------------------
+
+
 using namespace juce;
 using namespace TlUi;
 using NhMenu::fnt;
@@ -626,7 +647,7 @@ void Meters::tick()
     const double t = nowS();
     auto upd = [&] (float& lv, float& hd, double& ht, std::atomic<float>& src)
     {
-        const float db = (float) tl::gainToDb (src.exchange (0.0f));
+        const float db = (float) tl::gainToDb (nhTakeLevel (src));
         lv = db > lv ? db : jmax (db, lv - 0.75f);
         if (db >= hd || t - ht > 1.5) { hd = db; ht = t; }
     };
@@ -1361,12 +1382,13 @@ void TimelessEditor::timerCallback()
     // changements de réglages (souris, automation, MIDI) -> ligne d'état
     auto& params = proc.getParameters();
     bool facade = false;
+    const String nhStatus0 = status; const double nhStatusT0 = statusTime; const bool nhDirty0 = proc.presetDirty.load(); int nhChanged = 0;
     for (int i = 0; i < params.size() && i < (int) lastVals.size(); ++i)
     {
         const float v = params[i]->getValue();
         if (std::abs (v - lastVals[(size_t) i]) > 1.0e-5f)
         {
-            lastVals[(size_t) i] = v;
+            lastVals[(size_t) i] = v; ++nhChanged;
             auto* rp = dynamic_cast<RangedAudioParameter*> (params[i]);
             if (rp == nullptr) continue;
             const String id = rp->paramID;
@@ -1383,6 +1405,12 @@ void TimelessEditor::timerCallback()
             if (id == "machine") machines.repaint();
             if (id != "power") proc.presetDirty = true;
         }
+    }
+    if (nhChanged > 2)   // changement de preset (flèches, menu, A / B, MIDI) : le nom du preset, pas un réglage, ni étoile « modifié »
+    {
+        proc.presetDirty = nhDirty0;
+        if (nowS () - nhStatusT0 < 0.15) { status = nhStatus0; statusTime = nhStatusT0; }   // message voulu juste avant (A / B…)
+        else statusTime = -10.0;
     }
     if (std::abs (proc.hostBpm.load() - lastBpm) > 0.01) { lastBpm = proc.hostBpm.load(); facade = true; screen.invalidate(); }
     if (proc.glowIdx.load() != lastGlow) { lastGlow = proc.glowIdx.load(); facade = true; machines.repaint(); }

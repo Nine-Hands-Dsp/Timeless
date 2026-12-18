@@ -6,7 +6,7 @@ if(APPLE)
   set(CMAKE_OSX_DEPLOYMENT_TARGET "10.13" CACHE STRING "" FORCE)
 endif()
 
-project(Timeless VERSION 1.0.1)
+project(Timeless VERSION 1.0.4)
 
 include(FetchContent)
 FetchContent_Declare(JUCE
