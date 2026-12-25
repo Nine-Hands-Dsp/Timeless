@@ -4,6 +4,7 @@
 #include <array>
 #include <atomic>
 #include "DelayDsp.h"
+#include "NineHandsSize.h"
 
 //==============================================================================
 //  Timeless (NINE HANDS | DSP) : les delays légendaires réunis dans un rack
@@ -67,7 +68,7 @@ public:
     int pullHistory (HistPoint* dst, int maxN);
 
     //------------------------------------------------------------------ réglages de l'interface (enregistrés avec le projet)
-    std::atomic<int> uiSizeIdx { -1 };       // -1 = taille par défaut (60 %)
+    NineHandsSize::OwnSize ownSize;          // taille choisie pour cette fenêtre, enregistrée avec le projet
     std::atomic<int> glowIdx { 2 };          // 25 / 50 / 75 / 100 %
     std::atomic<int> currentPreset { 0 };
     std::atomic<bool> presetDirty { false };
