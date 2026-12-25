@@ -1,5 +1,12 @@
 # Timeless - historique des modifications
 
+## 1.1.1 (25 déc. 2026)
+- Barre de presets : les flèches ◀ ▶ restent toujours affichées, même pendant un réglage, et un clic agit aussi à ce moment-là.
+- Le menu des presets s'ouvre centré sur la barre.
+- L'écran des presets n'est plus jamais vide.
+- Taille par défaut de la fenêtre : elle est gardée dans tous les cas (projet rouvert, chaîne ou preset rappelé), et les fenêtres déjà ouvertes la suivent.
+- Menus communs avec une majuscule à chaque mot.
+
 ## 1.1.0 - 25/12/2026
 
 - Nouveau réglage SPRING : réverbe à ressort réglable, mélangée aux échos.

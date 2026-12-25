@@ -1,5 +1,4 @@
 #include "PluginEditor.h"
-#include "NineHandsDefaultSize.h"
 #include "NineHandsStatusText.h"
 #include "BinaryData.h"
 
@@ -137,12 +136,7 @@ void Knob::tick()
 {
     if (std::abs (norm - lastNorm) > 1.0e-6f) { if (lastNorm >= 0.0f) touchPill(); lastNorm = norm; }
     shownAngle = angleOf (norm);
-    const float step = MathConstants<float>::twoPi / 40.0f;
-    const float t = std::abs (shownAngle - prevAngle) / step;
-    if (std::abs (shownAngle - prevAngle) > 1.0e-5f) blurDir = shownAngle > prevAngle ? -1.0f : 1.0f;
-    prevAngle = shownAngle;
-    (void) t;
-    blur = 0.0f;                                        // aucun flou de mouvement : le potard reste net en tournant
+    if (std::abs (shownAngle - prevAngle) > 1.0e-5f) { prevAngle = shownAngle; repaint(); }       // toujours net : aucun flou de mouvement
     const int px = jmax (8, (int) std::ceil (2.0f * nhrack::faceRadius (ringRadius()) * Component::getApproximateScaleFactorForComponent (this)));
     if (px != facePx) { facePx = px; face = nhrack::makeAnodisedFace (px); repaint(); }
 }
@@ -154,7 +148,7 @@ void Knob::paint (Graphics& g)
     nhrack::Look k;
     k.c = centre(); k.ring = ringRadius(); k.angle = shownAngle;
     k.a0 = angleOf (0.0f); k.a1 = angleOf (1.0f); k.from = bipolar ? 0.0f : k.a0;
-    k.s = s; k.glow = ed.glow(); k.alpha = enabledLook ? 1.0f : 0.35f; k.blur = 0.0f; k.blurDir = blurDir;
+    k.s = s; k.glow = ed.glow(); k.alpha = enabledLook ? 1.0f : 0.35f;
     k.colour = colour; k.face = &face;
     nhrack::paintKnob (g, k);
     g.setFont (ed.font (2, 8.4f * s).withExtraKerningFactor (0.14f));
@@ -838,7 +832,7 @@ TimelessEditor::TimelessEditor (TimelessProcessor& p)
     startTimerHz (30);
 }
 
-TimelessEditor::~TimelessEditor() { stopTimer(); hostLock.detach(); }
+TimelessEditor::~TimelessEditor() { PopupMenu::dismissAllActiveMenus(); stopTimer(); hostLock.detach(); }
 
 void TimelessEditor::attachTimeKnob()
 {
@@ -854,10 +848,16 @@ Font TimelessEditor::font (int w, float h) const
     return fnt (w == 0 ? fonts.reg : w == 1 ? fonts.med : fonts.bold, h);
 }
 
-void TimelessEditor::setScaleIndex (int idx)
+int TimelessEditor::scaleWidth (int idx)
 {
     static const int ws[3] = { kW, 1200, 1600 };
-    setSize (ws[jlimit (0, 2, idx)], ws[jlimit (0, 2, idx)] * kH / kW);
+    return ws[jlimit (0, 2, idx)];
+}
+
+void TimelessEditor::setScaleIndex (int idx)
+{
+    const int w = scaleWidth (idx);
+    setSize (w, w * kH / kW);
 }
 
 void TimelessEditor::resized()
@@ -928,29 +928,27 @@ void TimelessEditor::paint (Graphics& g)
         g.fillRoundedRectangle (p.translated (0, 1.0f), p.getHeight() * 0.5f);
         g.setColour (col::face);
         g.fillRoundedRectangle (p, p.getHeight() * 0.5f);
-        // jamais les deux textes ensemble : la ligne d'état remplace le nom du preset, puis le nom revient
-        const float a = statusAlpha > 0.01f ? 0.0f : 1.0f;
         g.setFont (font (1, 12.0f * s));
-        if (a > 0.01f)
+        for (int side = 0; side < 2; ++side)
         {
-            g.setColour (col::text.withAlpha (a));
-            g.drawFittedText (proc.presetName + (proc.presetDirty.load() ? " *" : ""), p.reduced (p.getHeight() * 0.95f, 0).toNearestInt(), Justification::centred, 1, 0.8f);
-            for (int side = 0; side < 2; ++side)
-            {
-                const auto r = side == 0 ? pillPrev() : pillNext();
-                const bool hl = hoverZone == (side == 0 ? 1 : 2);
-                Path t;
-                const float cx = r.getCentreX() + (side == 0 ? 2.0f : -2.0f) * s, cy = r.getCentreY(), h = 5.5f * 0.548f * s * 1.75f;
-                if (side == 0) t.addTriangle (cx + h * 0.6f, cy - h, cx + h * 0.6f, cy + h, cx - h * 0.8f, cy);
-                else           t.addTriangle (cx - h * 0.6f, cy - h, cx - h * 0.6f, cy + h, cx + h * 0.8f, cy);
-                g.setColour ((hl ? Colours::white : col::text.withAlpha (0.6f)).withMultipliedAlpha (a));
-                g.fillPath (t);
-            }
+            const auto r = side == 0 ? pillPrev() : pillNext();
+            const bool hl = hoverZone == (side == 0 ? 1 : 2);
+            Path t;
+            const float cx = r.getCentreX() + (side == 0 ? 2.0f : -2.0f) * s, cy = r.getCentreY(), h = 5.5f * 0.548f * s * 1.75f;
+            if (side == 0) t.addTriangle (cx + h * 0.6f, cy - h, cx + h * 0.6f, cy + h, cx - h * 0.8f, cy);
+            else           t.addTriangle (cx - h * 0.6f, cy - h, cx - h * 0.6f, cy + h, cx + h * 0.8f, cy);
+            g.setColour (hl ? Colours::white : col::text.withAlpha (0.6f));
+            g.fillPath (t);
         }
-        if (statusAlpha > 0.01f)
+        if (statusAlpha > 0.0f)                                // la ligne d'état remplace le nom entre les flèches, toujours affichées
         {
-            g.setColour (col::accentHi.withAlpha (statusAlpha));
-            nhstatus::draw (g, status, p.reduced (p.getHeight() * 0.5f, 0), Justification::centred);   // chiffres à chasse fixe
+            g.setColour (col::accentHi);
+            nhstatus::draw (g, status, p.reduced (p.getHeight() * 0.95f, 0), Justification::centred);   // chiffres à chasse fixe
+        }
+        else
+        {
+            g.setColour (col::text);
+            g.drawFittedText (proc.presetName + (proc.presetDirty.load() ? " *" : ""), p.reduced (p.getHeight() * 0.95f, 0).toNearestInt(), Justification::centred, 1, 0.8f);
         }
     }
 
@@ -1082,7 +1080,7 @@ void TimelessEditor::mouseDown (const MouseEvent& e)
     }
     if (pill().contains (p))
     {
-        if (statusAlpha > 0.05f) { statusTime = -10.0; return; }
+        statusTime = -10.0;                                    // la ligne d'état ne bloque pas les clics
         if (pillPrev().contains (p)) prevNextPreset (-1);
         else if (pillNext().contains (p)) prevNextPreset (1);
         else
@@ -1093,10 +1091,11 @@ void TimelessEditor::mouseDown (const MouseEvent& e)
             for (int i = 0; i < (int) fp.size(); ++i)
                 m.addItem (i + 1, fp[(size_t) i].name, true, proc.currentPreset.load() == i && ! proc.presetDirty.load());
             m.addSeparator();
-            m.addItem (900, "Save preset...");
-            m.addItem (901, "Load preset...");
-            m.showMenuAsync (PopupMenu::Options().withTargetScreenArea (localAreaToGlobal (pill().toNearestInt())), [this] (int r)
+            m.addItem (900, "Save Preset...");
+            m.addItem (901, "Load Preset...");
+            m.showMenuAsync (NineHandsWindow::centredOn (m, menuLnf, localAreaToGlobal (pill().toNearestInt())), [this, alive = Component::SafePointer<Component> (this)] (int r)
             {
+                if (alive == nullptr) return;
                 if (r >= 1 && r < 900) proc.loadFactoryPreset (r - 1);
                 else if (r == 900) savePreset();
                 else if (r == 901) loadPreset();
@@ -1145,7 +1144,7 @@ void TimelessEditor::savePreset()
     {
         auto f = fc.getResult();
         if (f == File()) return;
-        f = f.withFileExtension ("timeless");
+        f = NineHandsSettings::withExtension (f, "timeless");
         if (auto xml = proc.savePresetTree().createXml()) xml->writeTo (f);
         proc.presetName = f.getFileNameWithoutExtension();
         proc.presetDirty = false; proc.currentPreset = -1;
@@ -1182,9 +1181,10 @@ void TimelessEditor::showParamMidiMenu (RangedAudioParameter* p, const String& t
     NhMenu::addHeader (m, fonts, NhMenu::icoMidi, col::accent, title, cc >= 0 ? "MIDI CC " + String (cc) : String ("No MIDI CC"));
     m.addItem (1, "MIDI Learn", true, proc.learnParam.load() == pi);
     if (cc >= 0) m.addItem (2, "Clear MIDI");
-    if (proc.learnParam.load() >= 0) m.addItem (3, "Cancel MIDI learn");
-    m.showMenuAsync (menuAt(), [this, pi] (int r)
+    if (proc.learnParam.load() >= 0) m.addItem (3, "Cancel MIDI Learn");
+    m.showMenuAsync (menuAt(), [this, pi, alive = Component::SafePointer<Component> (this)] (int r)
     {
+        if (alive == nullptr) return;
         if (r == 1) proc.learnParam = pi;
         else if (r == 2) proc.clearMidiFor (pi);
         else if (r == 3) proc.learnParam = -1;
@@ -1208,8 +1208,9 @@ void TimelessEditor::showMachineMenu()
     midi.addItem (1, "MIDI Learn" + (proc.ccForParam (pi) >= 0 ? "  (CC " + String (proc.ccForParam (pi)) + ")" : String()), true, proc.learnParam.load() == pi);
     if (proc.ccForParam (pi) >= 0) midi.addItem (2, "Clear MIDI");
     m.addSubMenu ("MIDI", midi);
-    m.showMenuAsync (menuAt(), [this, pi] (int r)
+    m.showMenuAsync (menuAt(), [this, pi, alive = Component::SafePointer<Component> (this)] (int r)
     {
+        if (alive == nullptr) return;
         if (r >= 100) selectMachine (r - 100);
         else if (r == 1) proc.learnParam = pi;
         else if (r == 2) proc.clearMidiFor (pi);
@@ -1220,8 +1221,8 @@ void TimelessEditor::showNoteMenu()
 {
     const int pi = proc.paramIndexOf ("note");
     PopupMenu m; m.setLookAndFeel (&menuLnf);
-    NhMenu::addHeader (m, fonts, NhMenu::icoRange, col::accent, "Tempo sync", String (proc.hostBpm.load(), 1) + " BPM (host)");
-    m.addItem (10, "Sync to host tempo", true, proc.prm.sync->load() > 0.5f);
+    NhMenu::addHeader (m, fonts, NhMenu::icoRange, col::accent, "Tempo Sync", String (proc.hostBpm.load(), 1) + " BPM (host)");
+    m.addItem (10, "Sync To Host Tempo", true, proc.prm.sync->load() > 0.5f);
     m.addSeparator();
     const int cur = (int) proc.prm.note->load();
     for (int i = tl::numNotes() - 1; i >= 0; --i)
@@ -1231,8 +1232,9 @@ void TimelessEditor::showNoteMenu()
     midi.addItem (1, "MIDI Learn: Note" + (proc.ccForParam (pi) >= 0 ? "  (CC " + String (proc.ccForParam (pi)) + ")" : String()), true, proc.learnParam.load() == pi);
     if (proc.ccForParam (pi) >= 0) midi.addItem (2, "Clear MIDI");
     m.addSubMenu ("MIDI", midi);
-    m.showMenuAsync (menuAt(), [this, pi] (int r)
+    m.showMenuAsync (menuAt(), [this, pi, alive = Component::SafePointer<Component> (this)] (int r)
     {
+        if (alive == nullptr) return;
         if (r == 10) toggleParam ("sync");
         else if (r >= 100) { proc.setParam ("note", (float) (r - 100)); if (proc.prm.sync->load() < 0.5f) toggleParam ("sync"); }
         else if (r == 1) proc.learnParam = pi;
@@ -1248,9 +1250,9 @@ void TimelessEditor::showOversamplingMenu()
     static const char* on[3] = { "Off", "2X", "4X" };
     const int cur = jlimit (0, 2, (int) proc.prm.oversampling->load());
     NhMenu::addHeader (m, fonts, NhMenu::icoRange, col::accent, "Oversampling", on[cur]);
-    m.addItem (100, "Off (lowest CPU)", true, cur == 0);
+    m.addItem (100, "Off (Lowest CPU)", true, cur == 0);
     m.addItem (101, "2X", true, cur == 1);
-    m.addItem (102, "4X (finest saturation)", true, cur == 2);
+    m.addItem (102, "4X (Finest Saturation)", true, cur == 2);
     m.addSeparator();
     PopupMenu midi;
     midi.addItem (1, "MIDI Learn" + (proc.ccForParam (pi) >= 0 ? "  (CC " + String (proc.ccForParam (pi)) + ")" : String()), true, proc.learnParam.load() == pi);
@@ -1270,15 +1272,16 @@ void TimelessEditor::showStereoMenu()
     const int pi = proc.paramIndexOf ("stereo");
     PopupMenu m; m.setLookAndFeel (&menuLnf);
     static const char* sn[4] = { "Mono", "Stereo", "Ping-Pong", "Wide" };
-    NhMenu::addHeader (m, fonts, NhMenu::icoStereo, col::accent, "Stereo mode", sn[jlimit (0, 3, (int) proc.prm.stereo->load())]);
+    NhMenu::addHeader (m, fonts, NhMenu::icoStereo, col::accent, "Stereo Mode", sn[jlimit (0, 3, (int) proc.prm.stereo->load())]);
     for (int i = 0; i < 4; ++i) m.addItem (100 + i, sn[i], true, (int) proc.prm.stereo->load() == i);
     m.addSeparator();
     PopupMenu midi;
     midi.addItem (1, "MIDI Learn" + (proc.ccForParam (pi) >= 0 ? "  (CC " + String (proc.ccForParam (pi)) + ")" : String()), true, proc.learnParam.load() == pi);
     if (proc.ccForParam (pi) >= 0) midi.addItem (2, "Clear MIDI");
     m.addSubMenu ("MIDI", midi);
-    m.showMenuAsync (menuAt(), [this, pi] (int r)
+    m.showMenuAsync (menuAt(), [this, pi, alive = Component::SafePointer<Component> (this)] (int r)
     {
+        if (alive == nullptr) return;
         if (r >= 100) { proc.setParam ("stereo", (float) (r - 100)); proc.presetDirty = true; }
         else if (r == 1) proc.learnParam = pi;
         else if (r == 2) proc.clearMidiFor (pi);
@@ -1289,13 +1292,13 @@ void TimelessEditor::showStereoMenu()
 void TimelessEditor::showMainMenu()
 {
     PopupMenu m; m.setLookAndFeel (&menuLnf);
-    NhMenu::addHeader (m, fonts, NhMenu::icoAnalyzer, col::accent, "Timeless", "Legendary delays");
+    NhMenu::addHeader (m, fonts, NhMenu::icoAnalyzer, col::accent, "Timeless", "Legendary Delays");
     PopupMenu pres, mach, st, midi, size, gl;
     const auto& fp = TimelessProcessor::factoryPresets();
     for (int i = 0; i < (int) fp.size(); ++i) pres.addItem (1 + i, fp[(size_t) i].name, true, proc.currentPreset.load() == i && ! proc.presetDirty.load());
     pres.addSeparator();
-    pres.addItem (90, "Save preset...");
-    pres.addItem (91, "Load preset...");
+    pres.addItem (90, "Save Preset...");
+    pres.addItem (91, "Load Preset...");
     for (int f = 0; f < tl::numFamilies; ++f)
     {
         mach.addSectionHeader (tl::familyName (f));
@@ -1305,40 +1308,41 @@ void TimelessEditor::showMainMenu()
     static const char* sn[4] = { "Mono", "Stereo", "Ping-Pong", "Wide" };
     for (int i = 0; i < 4; ++i) st.addItem (120 + i, sn[i], true, (int) proc.prm.stereo->load() == i);
     midi.addItem (160, "Right-click a knob or button to learn", false, false);
-    if (proc.learnParam.load() >= 0) midi.addItem (161, "Cancel MIDI learn");
-    midi.addItem (162, "Clear all MIDI");
+    if (proc.learnParam.load() >= 0) midi.addItem (161, "Cancel MIDI Learn");
+    midi.addItem (162, "Clear All MIDI");
     static const char* sz[3] = { "60 %", "75 %", "100 %" };
     const int defSz = nhsize::defaultIndex ("Timeless", 3);
     const int cur = nhsize::openIndex ("Timeless", proc.uiSizeIdx.load(), 3);
     PopupMenu defSizes;
     for (int i = 0; i < 3; ++i)
     {
-        size.addItem (170 + i, String (sz[i]) + (i == defSz ? "  (default)" : ""), true, cur == i);
+        size.addItem (170 + i, String (sz[i]) + (i == defSz ? "  (Default)" : ""), true, cur == i);
         defSizes.addItem (nhsize::idDefault + i, sz[i], true, i == defSz);
     }
     size.addSeparator();
-    size.addSubMenu ("Default size", defSizes);     // taille des nouvelles fenêtres, commune à toutes les instances
+    size.addSubMenu ("Default Size", defSizes);     // taille des nouvelles fenêtres, commune à toutes les instances
     for (int i = 0; i < 4; ++i) gl.addItem (180 + i, String ((i + 1) * 25) + " %", true, proc.glowIdx.load() == i);
     m.addSubMenu ("Presets", pres);
     m.addSubMenu ("Machine", mach);
-    m.addSubMenu ("Stereo mode", st);
+    m.addSubMenu ("Stereo Mode", st);
     {
         PopupMenu osm;
         static const char* on[3] = { "Off", "2X", "4X" };
         for (int i = 0; i < 3; ++i) osm.addItem (130 + i, on[i], true, (int) proc.prm.oversampling->load() == i);
         m.addSubMenu ("Oversampling", osm);
     }
-    m.addItem (140, "Sync to host tempo", true, proc.prm.sync->load() > 0.5f);
-    m.addItem (141, "Freeze (infinite repeat)", true, proc.prm.freeze->load() > 0.5f);
-    m.addItem (142, "Trails when bypassed", true, proc.prm.trails->load() > 0.5f);
-    m.addItem (143, "Kill dry (100 % wet)", true, proc.prm.killDry->load() > 0.5f);
-    m.addItem (144, "Feedback invert", true, proc.prm.invert->load() > 0.5f);
+    m.addItem (140, "Sync To Host Tempo", true, proc.prm.sync->load() > 0.5f);
+    m.addItem (141, "Freeze (Infinite Repeat)", true, proc.prm.freeze->load() > 0.5f);
+    m.addItem (142, "Trails When Bypassed", true, proc.prm.trails->load() > 0.5f);
+    m.addItem (143, "Kill Dry (100 % Wet)", true, proc.prm.killDry->load() > 0.5f);
+    m.addItem (144, "Feedback Invert", true, proc.prm.invert->load() > 0.5f);
     m.addSeparator();
     m.addSubMenu ("MIDI", midi);
-    m.addSubMenu ("Plugin size", size);
-    m.addSubMenu ("Glow intensity", gl);
-    m.showMenuAsync (menuAt(), [this] (int r)
+    m.addSubMenu ("Plugin Size", size);
+    m.addSubMenu ("Glow Intensity", gl);
+    m.showMenuAsync (menuAt(), [this, alive = Component::SafePointer<Component> (this)] (int r)
     {
+        if (alive == nullptr) return;
         if (r >= 1 && r < 90) proc.loadFactoryPreset (r - 1);
         else if (r == 90) savePreset();
         else if (r == 91) loadPreset();
@@ -1408,6 +1412,7 @@ void TimelessEditor::timerCallback()
 {
     const double t = nowS();
     if ((void*) getPeer() != lastPeer || t - lastRendererCheck > 1.0) { useSoftwareRenderer(); trackHostWindow(); }
+    sizeKeeper.tick (*this, getWidth(), [this] { return scaleWidth (nhsize::openIndex ("Timeless", proc.uiSizeIdx.load(), 3)); }, [this] (int) { setScaleIndex (nhsize::openIndex ("Timeless", proc.uiSizeIdx.load(), 3)); });
     if (pendingSince > 0.0 && t - pendingSince > 1.5 && isShowing())
     {
         lastPeer = nullptr; useSoftwareRenderer(); repaint(); pendingSince = 0.0;
@@ -1420,6 +1425,7 @@ void TimelessEditor::timerCallback()
     auto& params = proc.getParameters();
     bool facade = false;
     const String nhStatus0 = status; const double nhStatusT0 = statusTime; const bool nhDirty0 = proc.presetDirty.load(); int nhChanged = 0;
+    const int serial = proc.presetSerial.load(); const bool presetLoaded = serial != lastPresetSerial; lastPresetSerial = serial;
     for (int i = 0; i < params.size() && i < (int) lastVals.size(); ++i)
     {
         const float v = params[i]->getValue();
@@ -1443,7 +1449,7 @@ void TimelessEditor::timerCallback()
             if (id != "power" && id != "oversampling") proc.presetDirty = true;
         }
     }
-    if (nhChanged > 2)   // changement de preset (flèches, menu, A / B, MIDI) : le nom du preset, pas un réglage, ni étoile « modifié »
+    if (nhChanged > 2 || presetLoaded)   // changement de preset (flèches, menu, A / B, MIDI) : le nom du preset, pas un réglage, ni étoile « modifié »
     {
         proc.presetDirty = nhDirty0;
         if (nowS () - nhStatusT0 < 0.15) { status = nhStatus0; statusTime = nhStatusT0; }   // message voulu juste avant (A / B…)
@@ -1463,8 +1469,7 @@ void TimelessEditor::timerCallback()
         if (pi >= 0) showStatus ("CC " + String (ll) + "  " + proc.getParameters()[pi]->getName (40));
     }
 
-    const float target = (t - statusTime < 2.5) ? 1.0f : 0.0f;
-    const float na = target > statusAlpha ? jmin (target, statusAlpha + 1.0f) : jmax (target, statusAlpha - 0.11f);   // immobile une fois arrivé (sinon 100 / 89 % à chaque image = scintillement)
+    const float na = t - statusTime < 2.5 && status.isNotEmpty() ? 1.0f : 0.0f;       // ligne d'état sans fondu ; ensuite le nom revient, jamais d'écran vide
     if (std::abs (na - statusAlpha) > 0.001f || (na > 0.0f && status != lastStatusDrawn)) { statusAlpha = na; lastStatusDrawn = status; askRepaint (pill().expanded (4).toNearestInt()); }
     const bool pw = proc.prm.power->load() > 0.5f;
     const float pg = pw ? jmin (1.0f, powerGlow + 0.45f) : jmax (0.0f, powerGlow - 0.28f);

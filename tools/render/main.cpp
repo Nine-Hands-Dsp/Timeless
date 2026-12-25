@@ -139,7 +139,7 @@ static void analyse()
 }
 
 
-//------------------------------------------------------------------ nouveautés 1.1.0 : souffle, ressort, diffusion, changement de suréchantillonnage
+//------------------------------------------------------------------ nouveautés 1.1.1 : souffle, ressort, diffusion, changement de suréchantillonnage
 static void extras()
 {
     const double fs = 48000.0; const int B = 256; MidiBuffer midi;
