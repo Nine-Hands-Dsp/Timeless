@@ -6,7 +6,7 @@ if(APPLE)
   set(CMAKE_OSX_DEPLOYMENT_TARGET "10.13" CACHE STRING "" FORCE)
 endif()
 
-project(Timeless VERSION 1.2.0)
+project(Timeless VERSION 1.2.1)
 
 # JUCE 8.0.15 : dossier JUCE/ local, ou -DJUCE_DIR=..., sinon archive zip telechargee (sans git)
 set(JUCE_DIR "" CACHE PATH "Dossier JUCE local (facultatif)")
