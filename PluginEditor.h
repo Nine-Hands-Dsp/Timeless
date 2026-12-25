@@ -167,7 +167,7 @@ public:
     TlUi::Screen screen;
     TlUi::Meters meters;
     nhrack::PillOverlay pills;
-    TlUi::Knob driveKnob, mixKnob, timeKnob, fbKnob, lowKnob, highKnob, modKnob, rateKnob, ageKnob, duckKnob;
+    TlUi::Knob driveKnob, mixKnob, timeKnob, fbKnob, lowKnob, highKnob, modKnob, rateKnob, ageKnob, duckKnob, diffKnob, springKnob;
 
 private:
     friend int main (int, char**);                       // outil de captures (tools/render)
@@ -192,7 +192,8 @@ private:
     juce::String lastStatusDrawn;      // texte affiché au dernier dessin (redessin quand il change)
     double statusTime = -10.0;
     float statusAlpha = 0.0f;
-    juce::Rectangle<float> pill() const, pillPrev() const, pillNext() const, powerRect() const;
+    juce::Rectangle<float> pill() const, pillPrev() const, pillNext() const, powerRect() const, osRect() const;
+    void showOversamplingMenu();
     juce::Rectangle<float> stereoChip (int i) const, outChip (int i) const;
     int hoverZone = 0;
     std::vector<float> lastVals;

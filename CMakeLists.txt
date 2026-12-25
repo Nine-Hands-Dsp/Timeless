@@ -6,20 +6,28 @@ if(APPLE)
   set(CMAKE_OSX_DEPLOYMENT_TARGET "10.13" CACHE STRING "" FORCE)
 endif()
 
-project(Timeless VERSION 1.0.5)
+project(Timeless VERSION 1.1.0)
 
-include(FetchContent)
-FetchContent_Declare(JUCE
-  GIT_REPOSITORY https://github.com/juce-framework/JUCE.git
-  GIT_TAG 8.0.15
-  GIT_SHALLOW ON)
-FetchContent_MakeAvailable(JUCE)
+# JUCE 8.0.15 : dossier JUCE/ local, ou -DJUCE_DIR=..., sinon archive zip telechargee (sans git)
+set(JUCE_DIR "" CACHE PATH "Dossier JUCE local (facultatif)")
+if(JUCE_DIR AND EXISTS "${JUCE_DIR}/CMakeLists.txt")
+  add_subdirectory("${JUCE_DIR}" juce EXCLUDE_FROM_ALL)
+elseif(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/JUCE/CMakeLists.txt")
+  add_subdirectory(JUCE EXCLUDE_FROM_ALL)
+else()
+  include(FetchContent)
+  FetchContent_Declare(JUCE
+    URL https://github.com/juce-framework/JUCE/archive/refs/tags/8.0.15.zip
+    DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
+  FetchContent_MakeAvailable(JUCE)
+endif()
 
 juce_add_binary_data(TimelessAssets SOURCES
   logo/NineHandsLogoWhite.svg
   fonts/Poppins-Regular.ttf fonts/Poppins-Medium.ttf fonts/Poppins-Bold.ttf fonts/IBMPlexMono-SemiBold.ttf)
 
 juce_add_plugin(Timeless
+  VERSION ${PROJECT_VERSION}
   COMPANY_NAME "Nine Hands DSP"
   PLUGIN_MANUFACTURER_CODE Wiga
   PLUGIN_CODE WgTl

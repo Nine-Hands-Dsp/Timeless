@@ -44,7 +44,8 @@ public:
     struct P
     {
         std::atomic<float> *power, *machine, *time, *sync, *note, *feedback, *lowCut, *highCut, *mod, *rate, *age, *duck,
-                           *drive, *mix, *stereo, *h1, *h2, *h3, *h4, *freeze, *trails, *killDry, *invert;
+                           *drive, *mix, *stereo, *h1, *h2, *h3, *h4, *freeze, *trails, *killDry, *invert,
+                           *spring, *diffuse, *oversampling;
     } prm {};
     float paramValue (const char* id) const { return apvts.getRawParameterValue (id)->load(); }
     void setParam (const char* id, float realValue);         // thread de messages uniquement
@@ -95,9 +96,16 @@ private:
     std::atomic<bool>  pendingSet[kMaxParams];
     std::atomic<int>   ccMin[128], ccMax[128];
 
-    tl::Engine engine;                       // tourne en suréchantillonné x2 (saturations sans repliement, interpolation exacte)
-    std::unique_ptr<juce::dsp::Oversampling<float>> os;
-    juce::AudioBuffer<float> wet;
+    tl::Engine engine;                       // suréchantillonné OFF / x2 / x4 (saturations sans repliement, interpolation exacte)
+    std::unique_ptr<juce::dsp::Oversampling<float>> os2, os4;
+    int osMode = -1;                         // 0 OFF, 1 x2, 2 x4 (mode réellement appliqué)
+    double osFade = 1.0;                     // fondu d'entrée de l'écho après un changement de suréchantillonnage
+    double osOut = 1.0;                      // fondu de sortie avant le changement
+    double osIn = 1.0;                       // fondu de l'entrée de la mémoire après le changement
+    tl::Spring spring;
+    juce::AudioBuffer<float> wet, spr;
+    double springSm = 0.0;
+    void applyOversampling (int mode);
     double dcX[2] {}, dcY[2] {};             // filtre anti-continu de l'écho (saturations asymétriques)
     double sr = 48000.0;
     int maxBlock = 512;

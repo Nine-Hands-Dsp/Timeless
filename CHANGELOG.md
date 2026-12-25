@@ -1,5 +1,21 @@
 # Timeless - historique des modifications
 
+## 1.1.0 - 25/12/2026
+
+- Nouveau réglage SPRING : réverbe à ressort réglable, mélangée aux échos.
+- Nouveau réglage DIFFUSE : adoucit et épaissit les répétitions, des échos nets jusqu'à une nappe d'ambiance.
+- Nouveau bouton de suréchantillonnage (OS) dans l'en-tête : OFF, 2X (par défaut) ou 4X, aussi dans le menu clic droit et assignable en MIDI ; changement sans clic.
+- Machines numériques plus propres : plus de distorsion ni de repliement quand les répétitions sont fortes, son parfaitement transparent en dessous de 0 dBFS.
+- Rack 42 et Eighties Rack : coloration d'entrée plus fidèle, plus de grain parasite à faible niveau.
+- Machines à bande : saturation plus naturelle dans les aigus, souffle constant quel que soit le suréchantillonnage.
+- Machines analogiques : léger sifflement d'horloge réaliste qui suit l'âge.
+- Retard exact au sample près sur les machines numériques sans modulation.
+- Changement de machine plus propre, sans discontinuité.
+- Changement de preset sans creux de niveau.
+- Trois nouveaux presets : Space Tape - Echo + Spring, Ultra Mod - Diffused Ambience, Rack 42 - Diffused Vocal ; Dub Echo et Drum Echo Swell utilisent les nouveaux réglages.
+- Interface : plus de cadres autour des boutons et des zones ; potards nets (sans flou) ; ligne d'état sans scintillement.
+- Compilation locale : scripts Windows et macOS mis à jour (JUCE téléchargé sans git).
+
 ## 1.0.5 (20 déc. 2026)
 - Nom de fabricant « Nine Hands DSP » au lieu de « NINE HANDS | DSP » : REAPER range désormais le plugin dans le dossier « Nine Hands DSP » (il coupait l'ancien nom au « | » et affichait « NINE HANDS »). Les projets existants retrouvent le plugin normalement.
 

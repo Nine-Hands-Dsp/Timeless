@@ -54,6 +54,10 @@ AudioProcessorValueTreeState::ParameterLayout TimelessProcessor::createLayout()
     l.add (std::make_unique<AudioParameterBool>   (ParameterID { "trails", 1 }, "Trails", true));
     l.add (std::make_unique<AudioParameterBool>   (ParameterID { "killDry", 1 }, "Kill Dry", false));
     l.add (std::make_unique<AudioParameterBool>   (ParameterID { "invert", 1 }, "Feedback Invert", false));
+    // ajoutés en 1.1.0, en fin de liste (les assignations MIDI et les automations existantes ne bougent pas)
+    l.add (std::make_unique<AudioParameterFloat>  (ParameterID { "spring", 1 }, "Spring", NormalisableRange<float> (0.0f, 100.0f, 0.1f), 0.0f, pc));
+    l.add (std::make_unique<AudioParameterFloat>  (ParameterID { "diffuse", 1 }, "Diffuse", NormalisableRange<float> (0.0f, 100.0f, 0.1f), 0.0f, pc));
+    l.add (std::make_unique<AudioParameterChoice> (ParameterID { "oversampling", 1 }, "Oversampling", StringArray { "Off", "2X", "4X" }, 1));
     return l;
 }
 
@@ -66,7 +70,7 @@ TimelessProcessor::TimelessProcessor()
     auto g = [this] (const char* id) { return apvts.getRawParameterValue (id); };
     prm = { g ("power"), g ("machine"), g ("time"), g ("sync"), g ("note"), g ("feedback"), g ("lowCut"), g ("highCut"), g ("mod"), g ("rate"),
             g ("age"), g ("duck"), g ("drive"), g ("mix"), g ("stereo"), g ("h1"), g ("h2"), g ("h3"), g ("h4"), g ("freeze"), g ("trails"),
-            g ("killDry"), g ("invert") };
+            g ("killDry"), g ("invert"), g ("spring"), g ("diffuse"), g ("oversampling") };
     for (auto& v : inPeak) v = 0.0f;
     for (auto& v : outPeak) v = 0.0f;
     for (int i = 0; i < 128; ++i) { ccMap[i] = -1; ccMin[i] = 127; ccMax[i] = 0; }
@@ -91,12 +95,18 @@ void TimelessProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
     maxBlock = jmax (64, samplesPerBlock);
     // moteur en x2 : filtres demi-bande à phase linéaire ; leur retard est retranché à la lecture des têtes,
     // donc l'écho tombe pile au temps réglé et le plugin n'ajoute aucune latence (le signal sec n'est pas retardé)
-    os = std::make_unique<dsp::Oversampling<float>> (2, 1, dsp::Oversampling<float>::filterHalfBandFIREquiripple, true, true);
-    os->initProcessing ((size_t) maxBlock);
-    os->reset();
-    engine.prepare (sr * 2.0, maxBlock * 2);
-    engine.setLatencyCompensation (2.0 * (double) os->getLatencyInSamples());
+    // x2 et x4 préparés d'avance : changer de suréchantillonnage en cours de lecture n'alloue rien
+    os2 = std::make_unique<dsp::Oversampling<float>> (2, 1, dsp::Oversampling<float>::filterHalfBandFIREquiripple, true, true);
+    os4 = std::make_unique<dsp::Oversampling<float>> (2, 2, dsp::Oversampling<float>::filterHalfBandFIREquiripple, true, true);
+    os2->initProcessing ((size_t) maxBlock); os4->initProcessing ((size_t) maxBlock);
+    engine.prepare (sr * 4.0, maxBlock * 4);
+    osMode = -1;
+    applyOversampling (jlimit (0, 2, (int) prm.oversampling->load()));
+    osFade = 1.0; osIn = 1.0; osOut = 1.0;
+    spring.prepare (sr);
+    springSm = prm.spring->load() * 0.01;
     wet.setSize (2, maxBlock);
+    spr.setSize (4, maxBlock);
     for (int c = 0; c < 2; ++c) dcX[c] = dcY[c] = 0.0;
     driveSm = Decibels::decibelsToGain ((double) prm.drive->load());
     powerSm = prm.power->load() > 0.5f ? 1.0 : 0.0;
@@ -108,6 +118,19 @@ void TimelessProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
     }
     histCount = 0;
     setLatencySamples (0);
+}
+
+void TimelessProcessor::applyOversampling (int mode)
+{
+    osMode = mode;
+    const int f = mode == 2 ? 4 : mode == 1 ? 2 : 1;
+    engine.setRate (sr * (double) f, f);
+    // retard des filtres demi-bande retranché à la lecture des têtes : l'écho tombe pile au temps réglé, aucune latence
+    if (mode == 1)      { os2->reset(); engine.setLatencyCompensation (2.0 * (double) os2->getLatencyInSamples()); }
+    else if (mode == 2) { os4->reset(); engine.setLatencyCompensation (4.0 * (double) os4->getLatencyInSamples()); }
+    else                engine.setLatencyCompensation (0.0);
+    osFade = 0.0;
+    osIn = 0.0;
 }
 
 double TimelessProcessor::effectiveTimeMs() const
@@ -201,6 +224,12 @@ void TimelessProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer& mi
     p.heads[0] = prm.h1->load() > 0.5f; p.heads[1] = prm.h2->load() > 0.5f; p.heads[2] = prm.h3->load() > 0.5f; p.heads[3] = prm.h4->load() > 0.5f;
     p.freeze = prm.freeze->load() > 0.5f;
     p.invert = prm.invert->load() > 0.5f;
+    p.diffuse = prm.diffuse->load() * 0.01;
+    {
+        // changement de suréchantillonnage : l'écho s'efface (20 ms), la mémoire repart à neuf au nouveau taux, puis l'écho revient (40 ms)
+        const int want = jlimit (0, 2, (int) prm.oversampling->load());
+        if (want != osMode && osOut <= 0.0) { applyOversampling (want); osOut = 1.0; }
+    }
     // éteint : avec TRAILS, les répétitions continuent mais plus rien n'entre dans la machine
     p.inputGate = on ? 1.0 : (trails ? 0.0 : 1.0);
     engine.setDuck (prm.duck->load() * 0.01);
@@ -219,13 +248,23 @@ void TimelessProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer& mi
         inPk[0] = jmax (inPk[0], std::abs (inL[i])); inPk[1] = jmax (inPk[1], std::abs (inR[i]));
         wL[i] = (float) (inL[i] * driveSm); wR[i] = (float) (inR[i] * driveSm);
     }
+    // juste après un changement de suréchantillonnage, ce qui entre dans la mémoire vide arrive en fondu (15 ms) :
+    // le premier écho ne démarre pas net au milieu de l'onde
+    if (osIn < 1.0)
     {
+        const double st = 1.0 / (0.015 * sr);
+        for (int i = 0; i < n; ++i) { osIn = jmin (1.0, osIn + st); wL[i] *= (float) osIn; wR[i] *= (float) osIn; }
+    }
+    if (osMode == 0) engine.process (wL, wR, wL, wR, n, p);
+    else
+    {
+        auto& ovs = osMode == 2 ? *os4 : *os2;
         float* chans[2] = { wL, wR };
         dsp::AudioBlock<float> blk (chans, 2, (size_t) n);
-        auto up = os->processSamplesUp (blk);
+        auto up = ovs.processSamplesUp (blk);
         float* uL = up.getChannelPointer (0); float* uR = up.getChannelPointer (1);
         engine.process (uL, uR, uL, uR, (int) up.getNumSamples(), p);
-        os->processSamplesDown (blk);
+        ovs.processSamplesDown (blk);
     }
     // anti-continu de l'écho (5 Hz)
     {
@@ -235,6 +274,35 @@ void TimelessProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer& mi
             float* w = c == 0 ? wL : wR;
             for (int i = 0; i < n; ++i) { const double y = w[i] - dcX[c] + dcR * dcY[c]; dcX[c] = w[i]; dcY[c] = y; w[i] = (float) y; }
         }
+    }
+    if (jlimit (0, 2, (int) prm.oversampling->load()) != osMode)
+    {
+        const double st = 1.0 / (0.02 * sr);
+        for (int i = 0; i < n; ++i) { osOut = jmax (0.0, osOut - st); wL[i] *= (float) osOut; wR[i] *= (float) osOut; }
+    }
+    // après un changement de suréchantillonnage : l'écho revient en fondu (40 ms)
+    if (osFade < 1.0)
+    {
+        const double st = 1.0 / (0.04 * sr);
+        for (int i = 0; i < n; ++i) { osFade = jmin (1.0, osFade + st); wL[i] *= (float) osFade; wR[i] *= (float) osFade; }
+    }
+    // ressort : nourri par l'entrée (après DRIVE) et par l'écho, comme une cuve à ressorts placée derrière la bande
+    {
+        const double sT = prm.spring->load() * 0.01;
+        if (sT > 1.0e-4 || springSm > 1.0e-4)
+        {
+            float* sL = spr.getWritePointer (0); float* sR = spr.getWritePointer (1);
+            float* rL = spr.getWritePointer (2); float* rR = spr.getWritePointer (3);
+            for (int i = 0; i < n; ++i) { sL[i] = (float) (inL[i] * driveSm * p.inputGate * 0.7 + wL[i]); sR[i] = (float) (inR[i] * driveSm * p.inputGate * 0.7 + wR[i]); }
+            spring.process (sL, sR, rL, rR, n, 0.78);
+            for (int i = 0; i < n; ++i)
+            {
+                springSm += (sT - springSm) * aSm;
+                const float g = (float) (2.2 * springSm * springSm);     // course progressive
+                wL[i] += g * rL[i]; wR[i] += g * rR[i];
+            }
+        }
+        else if (springSm != 0.0) { springSm = 0.0; spring.reset(); }
     }
 
     //-------------------------------------------------------------- mélange : sec à l'unité jusqu'à 50 %, puis l'écho passe devant
@@ -334,13 +402,13 @@ const std::vector<TimelessProcessor::FactoryPreset>& TimelessProcessor::factoryP
     static const std::vector<FactoryPreset> p = {
         { "Default", {} },
         { "Space Tape - Dub Echo", { { "machine", mSpace }, { "h1", 0 }, { "h2", 1 }, { "h3", 1 }, { "time", 480 }, { "feedback", 72 }, { "mix", 45 },
-                                     { "lowCut", 120 }, { "highCut", 6000 }, { "age", 40 }, { "mod", 60 } } },
+                                     { "lowCut", 120 }, { "highCut", 6000 }, { "age", 40 }, { "mod", 60 }, { "spring", 25 } } },
         { "Space Tape - Rhythm 1+2+3", { { "machine", mSpace }, { "h1", 1 }, { "h2", 1 }, { "h3", 1 }, { "sync", 1 }, { "note", 8 }, { "feedback", 35 }, { "mix", 35 } } },
         { "Space Tape - Runaway", { { "machine", mSpace }, { "time", 420 }, { "feedback", 108 }, { "mix", 50 }, { "age", 55 }, { "mod", 70 } } },
         { "Plex - Slapback", { { "machine", mPlex }, { "time", 110 }, { "feedback", 10 }, { "mix", 40 }, { "drive", 3 } } },
         { "Plex - Lead Sparkle", { { "machine", mPlex }, { "time", 420 }, { "feedback", 38 }, { "mix", 30 }, { "drive", 4 } } },
         { "Drum Echo - Four Heads", { { "machine", mDrum }, { "h1", 0 }, { "h2", 0 }, { "h3", 1 }, { "h4", 1 }, { "sync", 1 }, { "note", 8 }, { "feedback", 45 }, { "mix", 40 } } },
-        { "Drum Echo - Swell", { { "machine", mDrum }, { "h1", 1 }, { "h2", 1 }, { "h3", 1 }, { "h4", 1 }, { "time", 300 }, { "feedback", 70 }, { "mix", 45 }, { "mod", 70 } } },
+        { "Drum Echo - Swell", { { "machine", mDrum }, { "h1", 1 }, { "h2", 1 }, { "h3", 1 }, { "h4", 1 }, { "time", 300 }, { "feedback", 70 }, { "mix", 45 }, { "mod", 70 }, { "diffuse", 30 } } },
         { "Memory Lane - Chorus Echo", { { "machine", mMemory }, { "time", 420 }, { "feedback", 45 }, { "mod", 100 }, { "rate", 0.8f }, { "mix", 40 } } },
         { "Memory Lane - Vibrato Haze", { { "machine", mMemory }, { "time", 60 }, { "feedback", 20 }, { "mod", 100 }, { "rate", 5.5f }, { "mix", 50 } } },
         { "Bucket 300 - Warm Slap", { { "machine", mBucket }, { "time", 120 }, { "feedback", 15 }, { "mix", 40 } } },
@@ -354,6 +422,10 @@ const std::vector<TimelessProcessor::FactoryPreset>& TimelessProcessor::factoryP
         { "Ping-Pong Eighths", { { "machine", mDynamic }, { "stereo", 2 }, { "sync", 1 }, { "note", 5 }, { "feedback", 50 }, { "mix", 35 } } },
         { "Metal Lead 7-String (Ducked)", { { "machine", mDynamic }, { "sync", 1 }, { "note", 9 }, { "feedback", 35 }, { "duck", 70 }, { "lowCut", 250 },
                                             { "highCut", 6000 }, { "mix", 35 }, { "stereo", 3 } } },
+        // ajoutés en 1.1.0 (en fin de liste : les numéros des presets existants ne bougent pas)
+        { "Space Tape - Echo + Spring", { { "machine", mSpace }, { "h1", 0 }, { "h2", 0 }, { "h3", 1 }, { "time", 360 }, { "feedback", 45 }, { "mix", 40 }, { "spring", 45 }, { "age", 30 } } },
+        { "Ultra Mod - Diffused Ambience", { { "machine", mUltra }, { "stereo", 3 }, { "time", 520 }, { "feedback", 62 }, { "mod", 60 }, { "rate", 0.35f }, { "diffuse", 75 }, { "lowCut", 150 }, { "mix", 40 } } },
+        { "Rack 42 - Diffused Vocal", { { "machine", mRack42 }, { "sync", 1 }, { "note", 5 }, { "feedback", 28 }, { "diffuse", 45 }, { "lowCut", 200 }, { "highCut", 8000 }, { "duck", 30 }, { "mix", 28 } } },
     };
     return p;
 }
@@ -362,19 +434,22 @@ int TimelessProcessor::getNumPrograms() { return (int) factoryPresets().size(); 
 const String TimelessProcessor::getProgramName (int i) { return isPositiveAndBelow (i, (int) factoryPresets().size()) ? String (factoryPresets()[(size_t) i].name) : String(); }
 void TimelessProcessor::setCurrentProgram (int i) { if (isPositiveAndBelow (i, getNumPrograms())) loadFactoryPreset (i); }
 
-// les presets ne touchent ni à Power, ni à FREEZE, ni à TRAILS
-static bool isPresetParam (const String& id) { return id != "power" && id != "freeze" && id != "trails"; }
+// les presets ne touchent ni à Power, ni à FREEZE, ni à TRAILS, ni au suréchantillonnage
+static bool isPresetParam (const String& id) { return id != "power" && id != "freeze" && id != "trails" && id != "oversampling"; }
 
 void TimelessProcessor::loadFactoryPreset (int index)
 {
     const auto& fp = factoryPresets()[(size_t) jlimit (0, (int) factoryPresets().size() - 1, index)];
+    // chaque réglage passe directement à sa valeur finale (valeur du preset, sinon défaut) : aucun état intermédiaire entendu
     for (auto* p : getParameters())
         if (auto* wp = dynamic_cast<RangedAudioParameter*> (p))
             if (isPresetParam (wp->paramID))
-                wp->setValueNotifyingHost (wp->getDefaultValue());
-    for (const auto& kv : fp.values)
-        if (auto* p = apvts.getParameter (kv.first))
-            p->setValueNotifyingHost (p->convertTo0to1 (kv.second));
+            {
+                float v = wp->getDefaultValue();
+                for (const auto& kv : fp.values)
+                    if (wp->paramID == kv.first) v = wp->convertTo0to1 (kv.second);
+                if (std::abs (wp->getValue() - v) > 1.0e-7f) wp->setValueNotifyingHost (v);
+            }
     currentPreset = index;
     presetName = fp.name;
     presetDirty = false;

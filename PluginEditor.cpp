@@ -57,25 +57,20 @@ namespace
         g.fillRoundedRectangle (r.translated (1.5f * s, 2.0f * s), 7.0f * s);
         ColourGradient bg (top, r.getX(), r.getY(), bottom, r.getRight(), r.getBottom(), false);
         g.setGradientFill (bg);
-        g.fillRoundedRectangle (r, 7.0f * s);
-        g.setColour (col::panelBorder);
-        g.drawRoundedRectangle (r.reduced (0.5f), 7.0f * s, 1.0f);
-        g.setColour (Colours::white.withAlpha (0.04f));
-        g.drawLine (r.getX() + 8 * s, r.getY() + 1.0f, r.getRight() - 8 * s, r.getY() + 1.0f, 1.0f);
+        g.fillRoundedRectangle (r, 7.0f * s);       // sans cadre : la zone se lit par sa matière et son ombre
     }
 
     void paintChip (Graphics& g, Rectangle<float> r, const String& t, bool on, float s, const Font& f, float glow, bool dimText = false)
     {
-        g.setColour (col::segBg);
-        g.fillRoundedRectangle (r, 4.0f * s);
+        Graphics::ScopedSaveState ss (g);
+        // sans cadre : allumé = fond teinté de l'accent + léger halo, éteint = fond neutre
         if (on)
         {
             g.setColour (col::accent.withAlpha (0.10f * glow)); g.fillRoundedRectangle (r.expanded (2.5f * s), 6.0f * s);
-            g.setColour (col::chipOn); g.fillRoundedRectangle (r, 4.0f * s);
+            g.setColour (col::chipOn.interpolatedWith (col::accent, 0.16f)); g.fillRoundedRectangle (r, 4.0f * s);
         }
-        g.setColour (on ? col::accent : col::segBorder);
-        g.drawRoundedRectangle (r.reduced (0.5f), 4.0f * s, 1.0f);
-        g.setColour (on ? Colours::white : dimText ? col::dim : Colour (0xffc3cad3));
+        else { g.setColour (col::segBg.brighter (0.25f)); g.fillRoundedRectangle (r, 4.0f * s); }
+        g.setColour (on ? col::accentHi : dimText ? col::dim : Colour (0xffc3cad3));
         g.setFont (f);
         g.drawFittedText (t, r.toNearestInt(), Justification::centred, 1, 0.8f);
     }
@@ -146,20 +141,20 @@ void Knob::tick()
     const float t = std::abs (shownAngle - prevAngle) / step;
     if (std::abs (shownAngle - prevAngle) > 1.0e-5f) blurDir = shownAngle > prevAngle ? -1.0f : 1.0f;
     prevAngle = shownAngle;
-    const float lvl = jlimit (0.0f, 1.6f, (t - 0.15f) / 0.6f);
-    const float nb = lvl > blur ? lvl : blur * 0.6f;
-    if (std::abs (nb - blur) > 0.002f) { blur = nb < 0.01f ? 0.0f : nb; repaint(); }
+    (void) t;
+    blur = 0.0f;                                        // aucun flou de mouvement : le potard reste net en tournant
     const int px = jmax (8, (int) std::ceil (2.0f * nhrack::faceRadius (ringRadius()) * Component::getApproximateScaleFactorForComponent (this)));
     if (px != facePx) { facePx = px; face = nhrack::makeAnodisedFace (px); repaint(); }
 }
 
 void Knob::paint (Graphics& g)
 {
+    g.setOpacity (1.0f);          // les images du potard ne prennent jamais l'opacité d'un texte en fondu
     const float s = ed.sc();
     nhrack::Look k;
     k.c = centre(); k.ring = ringRadius(); k.angle = shownAngle;
     k.a0 = angleOf (0.0f); k.a1 = angleOf (1.0f); k.from = bipolar ? 0.0f : k.a0;
-    k.s = s; k.glow = ed.glow(); k.alpha = enabledLook ? 1.0f : 0.35f; k.blur = blur; k.blurDir = blurDir;
+    k.s = s; k.glow = ed.glow(); k.alpha = enabledLook ? 1.0f : 0.35f; k.blur = 0.0f; k.blurDir = blurDir;
     k.colour = colour; k.face = &face;
     nhrack::paintKnob (g, k);
     g.setFont (ed.font (2, 8.4f * s).withExtraKerningFactor (0.14f));
@@ -289,7 +284,6 @@ void MachineList::paint (Graphics& g)
         {
             g.setColour (col::accent.withAlpha (0.08f * ed.glow())); g.fillRoundedRectangle (r.expanded (2.0f * s), 5.0f * s);
             g.setColour (col::chipOn); g.fillRoundedRectangle (r, 4.0f * s);
-            g.setColour (col::accent.withAlpha (0.85f)); g.drawRoundedRectangle (r.reduced (0.5f), 4.0f * s, 1.0f);
         }
         else if (hi) { g.setColour (Colour (0xff141a21)); g.fillRoundedRectangle (r, 4.0f * s); }
         // LED
@@ -453,7 +447,7 @@ void Screen::paint (Graphics& g)
         const float tw = GlyphArrangement::getStringWidth (f, type) + 16 * s;
         const auto tr = Rectangle<float> ((float) getWidth() - 14 * s - tw, 12 * s, tw, 15 * s);
         g.setColour (Colour (0xff12161b)); g.fillRoundedRectangle (tr, 7.5f * s);
-        g.setColour (col::accent.withAlpha (0.55f)); g.drawRoundedRectangle (tr.reduced (0.5f), 7.5f * s, 1.0f);
+        g.setColour (col::accent.withAlpha (0.14f)); g.fillRoundedRectangle (tr, 7.5f * s);
         g.setFont (f); g.setColour (col::accentHi);
         g.drawText (type, tr, Justification::centred, false);
     }
@@ -470,10 +464,6 @@ void Screen::paint (Graphics& g)
     paintMap (g);
     paintTone (g);
     paintMotion (g);
-    g.setColour (col::screenBorder);
-    g.drawRoundedRectangle (r.reduced (0.5f), 7.0f * s, 1.0f);
-    g.setColour (Colours::black.withAlpha (0.5f));
-    g.drawRoundedRectangle (r.reduced (1.5f), 6.5f * s, 1.5f);
 }
 
 void Screen::paintMap (Graphics& g)
@@ -678,7 +668,6 @@ void Meters::paint (Graphics& g)
     {
         const auto br = Rectangle<float> (x * s, top, 7.0f * s, h);
         g.setColour (col::face); g.fillRoundedRectangle (br, 1.5f * s);
-        g.setColour (Colour (0xff1d232c)); g.drawRoundedRectangle (br, 1.5f * s, 1.0f);
         if (lv > -60.0f)
         {
             auto fill = br.withTop (yDb (lv)).reduced (1.0f, 0.0f).withTrimmedBottom (1.0f);
@@ -759,7 +748,6 @@ void Meters::paint (Graphics& g)
         g.drawText ("DUCKING", Rectangle<float> (75 * s, 156 * s, 99 * s, 9 * s), Justification::centredLeft, false);
         const auto br = Rectangle<float> (75 * s, 168 * s, 99 * s, 6 * s);
         g.setColour (col::face); g.fillRoundedRectangle (br, 3 * s);
-        g.setColour (Colour (0xff1d232c)); g.drawRoundedRectangle (br, 3 * s, 1.0f);
         const float w = br.getWidth() * jlimit (0.0f, 1.0f, gr / 30.0f);
         if (w > 0.5f) { g.setColour (col::accent); g.fillRoundedRectangle (br.withWidth (w), 3 * s); }
         g.setFont (ed.font (3, 9.0f * s));
@@ -780,14 +768,12 @@ void Meters::paint (Graphics& g)
     // TAP
     {
         const auto tr = tapRect();
-        g.setColour (col::segBg); g.fillRoundedRectangle (tr, 6 * s);
+        g.setColour (col::segBg.brighter (0.25f)); g.fillRoundedRectangle (tr, 6 * s);
         if (tapFlash > 0.02f)
         {
             g.setColour (col::accent.withAlpha (0.18f * tapFlash * ed.glow())); g.fillRoundedRectangle (tr.expanded (3 * s), 8 * s);
             g.setColour (col::chipOn.interpolatedWith (col::accent.withAlpha (0.4f), tapFlash * 0.4f)); g.fillRoundedRectangle (tr, 6 * s);
         }
-        g.setColour (tapFlash > 0.02f ? col::accent : col::segBorder);
-        g.drawRoundedRectangle (tr.reduced (0.5f), 6 * s, 1.0f);
         g.setFont (ed.font (2, 13.0f * s).withExtraKerningFactor (0.2f));
         g.setColour (col::text);
         g.drawText ("TAP", tr.withTrimmedBottom (14 * s).withTrimmedTop (6 * s), Justification::centred, false);
@@ -810,7 +796,8 @@ void Meters::mouseDown (const MouseEvent& e)
 TimelessEditor::TimelessEditor (TimelessProcessor& p)
     : AudioProcessorEditor (p), proc (p), machines (*this), screen (*this), meters (*this),
       driveKnob (*this, "DRIVE"), mixKnob (*this, "MIX"), timeKnob (*this, "TIME"), fbKnob (*this, "FEEDBACK"), lowKnob (*this, "LOW CUT"),
-      highKnob (*this, "HIGH CUT"), modKnob (*this, "WOW / MOD"), rateKnob (*this, "RATE"), ageKnob (*this, "AGE"), duckKnob (*this, "DUCK")
+      highKnob (*this, "HIGH CUT"), modKnob (*this, "WOW / MOD"), rateKnob (*this, "RATE"), ageKnob (*this, "AGE"), duckKnob (*this, "DUCK"),
+      diffKnob (*this, "DIFFUSE"), springKnob (*this, "SPRING")
 {
     fonts.reg  = Typeface::createSystemTypefaceFor (BinaryData::PoppinsRegular_ttf, BinaryData::PoppinsRegular_ttfSize);
     fonts.med  = Typeface::createSystemTypefaceFor (BinaryData::PoppinsMedium_ttf, BinaryData::PoppinsMedium_ttfSize);
@@ -835,7 +822,9 @@ TimelessEditor::TimelessEditor (TimelessProcessor& p)
     rateKnob.attach (ap.getParameter ("rate"), false);   rateKnob.format = [] (float v) { return String (v, v < 1 ? 2 : 1) + " Hz"; };
     ageKnob.attach (ap.getParameter ("age"), false);     ageKnob.format = pct;
     duckKnob.attach (ap.getParameter ("duck"), false);   duckKnob.format = pct;
-    for (auto* k : { &driveKnob, &mixKnob, &timeKnob, &fbKnob, &lowKnob, &highKnob, &modKnob, &rateKnob, &ageKnob, &duckKnob })
+    diffKnob.attach (ap.getParameter ("diffuse"), false); diffKnob.format = pct;
+    springKnob.attach (ap.getParameter ("spring"), false); springKnob.format = pct;
+    for (auto* k : { &driveKnob, &mixKnob, &timeKnob, &fbKnob, &lowKnob, &highKnob, &modKnob, &rateKnob, &ageKnob, &duckKnob, &diffKnob, &springKnob })
         addAndMakeVisible (k);
     addAndMakeVisible (pills);
 
@@ -879,11 +868,12 @@ void TimelessEditor::resized()
     screen.setBounds (R (206, 47, 554, 310));
     meters.setBounds (R (768, 47, 182, 310));
     driveKnob.setBounds (R (37, 392, 100, 112));
-    mixKnob.setBounds (R (826, 384, 70, 84));
+    mixKnob.setBounds (R (784, 383, 76, 86));
+    springKnob.setBounds (R (858, 383, 76, 86));
     int i = 0;
-    for (auto* k : { &timeKnob, &fbKnob, &lowKnob, &highKnob, &modKnob, &rateKnob, &ageKnob, &duckKnob })
-    { k->ringScale = 0.8f; k->setBounds (R (190.0f + 70.0f * (float) i++, 418, 66, 72)); }
-    driveKnob.ringScale = 0.88f; mixKnob.ringScale = 0.86f;
+    for (auto* k : { &timeKnob, &fbKnob, &lowKnob, &highKnob, &modKnob, &rateKnob, &ageKnob, &duckKnob, &diffKnob })
+    { k->ringScale = 0.8f; k->setBounds (R (189.0f + 63.0f * (float) i++, 418, 62, 72)); }
+    driveKnob.ringScale = 0.88f; mixKnob.ringScale = 0.80f; springKnob.ringScale = 0.80f;
     pills.setBounds (getLocalBounds());
     pills.toFront (false);
     screen.invalidate();
@@ -895,6 +885,7 @@ Rectangle<float> TimelessEditor::pill() const     { const float s = sc(); return
 Rectangle<float> TimelessEditor::pillPrev() const { const auto p = pill(); return p.withWidth (p.getHeight() * 0.9f); }
 Rectangle<float> TimelessEditor::pillNext() const { const auto p = pill(); return p.withTrimmedLeft (p.getWidth() - p.getHeight() * 0.9f); }
 Rectangle<float> TimelessEditor::powerRect() const { const float s = sc(); return Rectangle<float> (24 * s, 24 * s).withCentre ({ 930 * s, 23 * s }); }
+Rectangle<float> TimelessEditor::osRect() const    { const float s = sc(); return Rectangle<float> (46 * s, 19 * s).withCentre ({ 886 * s, 23 * s }); }
 Rectangle<float> TimelessEditor::outChip (int i) const
 {
     const float s = sc();
@@ -932,15 +923,13 @@ void TimelessEditor::paint (Graphics& g)
     // pastille presets / ligne d'état
     {
         const auto p = pill();
-        g.setColour (Colours::white.withAlpha (0.06f));
+        Graphics::ScopedSaveState ss (g);
+        g.setColour (Colours::white.withAlpha (0.05f));
         g.fillRoundedRectangle (p.translated (0, 1.0f), p.getHeight() * 0.5f);
-        g.setColour (col::pillBorder.darker (0.3f));
-        g.fillRoundedRectangle (p.expanded (1.0f), p.getHeight() * 0.5f + 1.0f);
         g.setColour (col::face);
         g.fillRoundedRectangle (p, p.getHeight() * 0.5f);
-        g.setColour (col::pillBorder);
-        g.drawRoundedRectangle (p.reduced (0.5f), p.getHeight() * 0.5f, 1.0f);
-        const float a = 1.0f - statusAlpha;
+        // jamais les deux textes ensemble : la ligne d'état remplace le nom du preset, puis le nom revient
+        const float a = statusAlpha > 0.01f ? 0.0f : 1.0f;
         g.setFont (font (1, 12.0f * s));
         if (a > 0.01f)
         {
@@ -972,12 +961,28 @@ void TimelessEditor::paint (Graphics& g)
         const String t = sync ? String ("SYNC ") + tl::noteName ((int) proc.prm.note->load()) : String ("ZERO LATENCY");
         const auto f = font (1, 7.6f * s).withExtraKerningFactor (0.2f);
         const float wT = GlyphArrangement::getStringWidth (f, t), wL = GlyphArrangement::getStringWidth (f, l);
-        const float xr = 900 * s;
+        const float xr = 856 * s;
         g.setFont (f);
         g.setColour (col::dim);
         g.drawText (l, Rectangle<float> (xr - wT - wL - 2, 15 * s, wL + 2, 16 * s), Justification::centredRight, false);
         g.setColour (sync ? col::accent : col::dim);
         g.drawText (t, Rectangle<float> (xr - wT - 1, 15 * s, wT + 2, 16 * s), Justification::centredLeft, false);
+    }
+
+    // suréchantillonnage : OFF en gris, 2X / 4X en bleu (actif)
+    {
+        Graphics::ScopedSaveState ss (g);
+        const auto r = osRect();
+        const int om = jlimit (0, 2, (int) proc.prm.oversampling->load());
+        const Colour blue (0xff4da3ff);
+        g.setColour (om == 0 ? col::segBg.brighter (0.25f) : blue.withAlpha (0.16f));
+        g.fillRoundedRectangle (r, 4.0f * s);
+        g.setFont (font (2, 6.2f * s).withExtraKerningFactor (0.14f));
+        g.setColour (col::label);
+        g.drawText ("OS", r.withWidth (17.0f * s).translated (3.0f * s, 0), Justification::centred, false);
+        g.setFont (font (1, 8.6f * s));
+        g.setColour (om == 0 ? col::dim : blue);
+        g.drawText (om == 0 ? "OFF" : om == 1 ? "2X" : "4X", r.withTrimmedLeft (18.0f * s), Justification::centred, false);
     }
 
     // interrupteur général
@@ -990,7 +995,6 @@ void TimelessEditor::paint (Graphics& g)
             g.fillEllipse (r.expanded (r.getWidth() * 0.5f));
         }
         g.setColour (Colour (0xff161b22)); g.fillEllipse (r);
-        g.setColour (col::pillBorder); g.drawEllipse (r.reduced (0.5f), 1.0f);
         NhMenu::drawIco (g, NhMenu::icoBypass, r.reduced (5.5f * s), col::accent.interpolatedWith (col::dim.withAlpha (0.6f), 1.0f - powerGlow));
     }
 
@@ -1066,6 +1070,7 @@ void TimelessEditor::mouseDown (const MouseEvent& e)
     if (e.mods.isPopupMenu())
     {
         for (int i = 0; i < 4; ++i) if (stereoChip (i).contains (p)) { showStereoMenu(); return; }
+        if (osRect().contains (p)) { showOversamplingMenu(); return; }
         for (int i = 0; i < 6; ++i) if (outChip (i).contains (p))
         {
             if (i == 1) showNoteMenu();
@@ -1102,6 +1107,7 @@ void TimelessEditor::mouseDown (const MouseEvent& e)
         return;
     }
     if (powerRect().contains (p)) { toggleParam ("power"); return; }
+    if (osRect().contains (p)) { showOversamplingMenu(); return; }
     for (int i = 0; i < 4; ++i)
         if (stereoChip (i).contains (p)) { proc.setParam ("stereo", (float) i); proc.presetDirty = true; screen.invalidate(); repaint(); return; }
     for (int i = 0; i < 6; ++i)
@@ -1235,6 +1241,30 @@ void TimelessEditor::showNoteMenu()
     });
 }
 
+void TimelessEditor::showOversamplingMenu()
+{
+    const int pi = proc.paramIndexOf ("oversampling");
+    PopupMenu m; m.setLookAndFeel (&menuLnf);
+    static const char* on[3] = { "Off", "2X", "4X" };
+    const int cur = jlimit (0, 2, (int) proc.prm.oversampling->load());
+    NhMenu::addHeader (m, fonts, NhMenu::icoRange, col::accent, "Oversampling", on[cur]);
+    m.addItem (100, "Off (lowest CPU)", true, cur == 0);
+    m.addItem (101, "2X", true, cur == 1);
+    m.addItem (102, "4X (finest saturation)", true, cur == 2);
+    m.addSeparator();
+    PopupMenu midi;
+    midi.addItem (1, "MIDI Learn" + (proc.ccForParam (pi) >= 0 ? "  (CC " + String (proc.ccForParam (pi)) + ")" : String()), true, proc.learnParam.load() == pi);
+    if (proc.ccForParam (pi) >= 0) midi.addItem (2, "Clear MIDI");
+    m.addSubMenu ("MIDI", midi);
+    m.showMenuAsync (menuAt(), [this, pi] (int r)
+    {
+        if (r >= 100) proc.setParam ("oversampling", (float) (r - 100));
+        else if (r == 1) proc.learnParam = pi;
+        else if (r == 2) proc.clearMidiFor (pi);
+        repaint();
+    });
+}
+
 void TimelessEditor::showStereoMenu()
 {
     const int pi = proc.paramIndexOf ("stereo");
@@ -1292,6 +1322,12 @@ void TimelessEditor::showMainMenu()
     m.addSubMenu ("Presets", pres);
     m.addSubMenu ("Machine", mach);
     m.addSubMenu ("Stereo mode", st);
+    {
+        PopupMenu osm;
+        static const char* on[3] = { "Off", "2X", "4X" };
+        for (int i = 0; i < 3; ++i) osm.addItem (130 + i, on[i], true, (int) proc.prm.oversampling->load() == i);
+        m.addSubMenu ("Oversampling", osm);
+    }
     m.addItem (140, "Sync to host tempo", true, proc.prm.sync->load() > 0.5f);
     m.addItem (141, "Freeze (infinite repeat)", true, proc.prm.freeze->load() > 0.5f);
     m.addItem (142, "Trails when bypassed", true, proc.prm.trails->load() > 0.5f);
@@ -1308,6 +1344,7 @@ void TimelessEditor::showMainMenu()
         else if (r == 91) loadPreset();
         else if (r >= 100 && r < 100 + tl::numMachines) selectMachine (r - 100);
         else if (r >= 120 && r < 124) { proc.setParam ("stereo", (float) (r - 120)); proc.presetDirty = true; }
+        else if (r >= 130 && r < 133) proc.setParam ("oversampling", (float) (r - 130));
         else if (r == 140) toggleParam ("sync");
         else if (r == 141) toggleParam ("freeze");
         else if (r == 142) toggleParam ("trails");
@@ -1401,9 +1438,9 @@ void TimelessEditor::timerCallback()
             showStatus (txt);
             screen.invalidate();
             if (id != "drive" && id != "mix" && id != "time" && id != "feedback" && id != "lowCut" && id != "highCut" && id != "mod" && id != "rate"
-                && id != "age" && id != "duck") facade = true;
+                && id != "age" && id != "duck" && id != "diffuse" && id != "spring") facade = true;
             if (id == "machine") machines.repaint();
-            if (id != "power") proc.presetDirty = true;
+            if (id != "power" && id != "oversampling") proc.presetDirty = true;
         }
     }
     if (nhChanged > 2)   // changement de preset (flèches, menu, A / B, MIDI) : le nom du preset, pas un réglage, ni étoile « modifié »
@@ -1427,7 +1464,7 @@ void TimelessEditor::timerCallback()
     }
 
     const float target = (t - statusTime < 2.5) ? 1.0f : 0.0f;
-    const float na = target > statusAlpha ? jmin (target, statusAlpha + 0.28f) : jmax (target, statusAlpha - 0.11f);   // immobile une fois arrivé (sinon 100 / 89 % à chaque image = scintillement)
+    const float na = target > statusAlpha ? jmin (target, statusAlpha + 1.0f) : jmax (target, statusAlpha - 0.11f);   // immobile une fois arrivé (sinon 100 / 89 % à chaque image = scintillement)
     if (std::abs (na - statusAlpha) > 0.001f || (na > 0.0f && status != lastStatusDrawn)) { statusAlpha = na; lastStatusDrawn = status; askRepaint (pill().expanded (4).toNearestInt()); }
     const bool pw = proc.prm.power->load() > 0.5f;
     const float pg = pw ? jmin (1.0f, powerGlow + 0.45f) : jmax (0.0f, powerGlow - 0.28f);
@@ -1435,6 +1472,6 @@ void TimelessEditor::timerCallback()
 
     screen.tick();
     meters.tick();
-    for (auto* k : { &driveKnob, &mixKnob, &timeKnob, &fbKnob, &lowKnob, &highKnob, &modKnob, &rateKnob, &ageKnob, &duckKnob }) k->tick();
+    for (auto* k : { &driveKnob, &mixKnob, &timeKnob, &fbKnob, &lowKnob, &highKnob, &modKnob, &rateKnob, &ageKnob, &duckKnob, &diffKnob, &springKnob }) k->tick();
     pills.update();
 }

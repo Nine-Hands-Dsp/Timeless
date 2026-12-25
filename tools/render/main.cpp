@@ -35,6 +35,7 @@ struct TestGuitar
 };
 
 static void setP (TimelessProcessor& p, const char* id, float v) { auto* q = p.apvts.getParameter (id); q->setValueNotifyingHost (q->convertTo0to1 (v)); }
+static int gOs = 1;   // suréchantillonnage des tests : 0 OFF, 1 2X, 2 4X
 
 static void snap (Component& c, const String& name, float scale)
 {
@@ -71,7 +72,7 @@ static double toneDb (const std::vector<float>& y, size_t a, size_t n, double f,
 // perte par répétition : salve de sinus, feedback 80 %, temps fractionnaire (300,37 ms)
 static double lossPerRepeat (int m, double f, double fs, int B)
 {
-    TimelessProcessor p; p.setPlayConfigDetails (2, 2, fs, B);
+    TimelessProcessor p; p.setPlayConfigDetails (2, 2, fs, B); setP (p, "oversampling", (float) gOs);
     setP (p, "machine", (float) m); setP (p, "time", 300.37f); setP (p, "feedback", 80.0f); setP (p, "mix", 100.0f); setP (p, "killDry", 1.0f);
     setP (p, "age", 0.0f); setP (p, "mod", 0.0f); setP (p, "highCut", 20000.0f);
     p.prepareToPlay (fs, B);
@@ -91,7 +92,7 @@ static double lossPerRepeat (int m, double f, double fs, int B)
 // énergie hors harmoniques (repliement + bruit) d'un sinus saturé, relative au fondamental
 static double aliasDb (int m, double f0, float drive, double fs, int B)
 {
-    TimelessProcessor p; p.setPlayConfigDetails (2, 2, fs, B);
+    TimelessProcessor p; p.setPlayConfigDetails (2, 2, fs, B); setP (p, "oversampling", (float) gOs);
     setP (p, "machine", (float) m); setP (p, "time", 50.0f); setP (p, "feedback", 60.0f); setP (p, "mix", 100.0f); setP (p, "killDry", 1.0f);
     setP (p, "age", 0.0f); setP (p, "mod", 0.0f); setP (p, "drive", drive);
     p.prepareToPlay (fs, B);
@@ -112,14 +113,15 @@ static double aliasDb (int m, double f0, float drive, double fs, int B)
         x[(size_t) i] = (float) (out[off + (size_t) i] * w);
     }
     fft.performFrequencyOnlyForwardTransform (x.data());
-    const double bin = fs / N; double fund = 0, alias = 0;
+    const double bin = fs / N; double fund = 0, alias = 0; std::vector<std::pair<double,double>> dbg;
     for (int k = (int) (20 / bin); k < N / 2; ++k)
     {
         const double fk = k * bin, pw = (double) x[(size_t) k] * x[(size_t) k];
         const double hn = fk / f0, d = std::abs (hn - std::round (hn)) * f0;
         if (std::abs (fk - f0) < 8 * bin) fund += pw;
-        else if (d > 8 * bin) alias += pw;
+        else if (d > 8 * bin) { alias += pw; if (getenv ("TL_DBG")) dbg.push_back ({ pw, fk }); }
     }
+    if (getenv ("TL_DBG")) { std::sort (dbg.rbegin(), dbg.rend()); for (size_t i = 0; i < 6 && i < dbg.size(); ++i) std::cout << "      raie " << dbg[i].second << " Hz " << 10 * std::log10 (dbg[i].first / fund) << " dB\n"; }
     return 10 * std::log10 (alias / fund + 1e-30);
 }
 
@@ -136,10 +138,92 @@ static void analyse()
                   << "   drive +18 dB " << String (aliasDb (m, 3100.0, 18.0f, fs, B), 1) << "\n";
 }
 
+
+//------------------------------------------------------------------ nouveautés 1.1.0 : souffle, ressort, diffusion, changement de suréchantillonnage
+static void extras()
+{
+    const double fs = 48000.0; const int B = 256; MidiBuffer midi;
+    std::cout << "== Souffle de fond (sans signal, AGE 25 %), selon le suréchantillonnage ==\n";
+    for (int m : { (int) tl::mSpace, (int) tl::mMemory, (int) tl::mCompact })
+    {
+        std::cout << "  " << String (tl::machine (m).name).paddedRight (' ', 16);
+        for (int o = 0; o < 3; ++o)
+        {
+            TimelessProcessor p; p.setPlayConfigDetails (2, 2, fs, B); setP (p, "oversampling", (float) o);
+            setP (p, "machine", (float) m); setP (p, "mix", 100.0f); setP (p, "killDry", 1.0f); setP (p, "feedback", 40.0f);
+            p.prepareToPlay (fs, B);
+            AudioBuffer<float> buf (2, B); double e = 0; int cnt = 0;
+            for (int k = 0; k < (int) (3.0 * fs / B); ++k)
+            {
+                buf.clear(); p.processBlock (buf, midi);
+                if (k > (int) (1.0 * fs / B)) for (int i = 0; i < B; ++i) { e += (double) buf.getSample (0, i) * buf.getSample (0, i); ++cnt; }
+            }
+            std::cout << "  " << (o == 0 ? "OFF " : o == 1 ? "2X " : "4X ") << String (10 * std::log10 (e / cnt + 1e-30), 1) << " dBFS";
+        }
+        std::cout << "\n";
+    }
+    std::cout << "== Ressort (Spring 100 %, Kill Dry, feedback 0) : RT60 et stabilite ==\n";
+    {
+        TimelessProcessor p; p.setPlayConfigDetails (2, 2, fs, B);
+        setP (p, "machine", (float) tl::mSpace); setP (p, "spring", 100.0f); setP (p, "feedback", 0.0f); setP (p, "mix", 100.0f); setP (p, "killDry", 1.0f);
+        setP (p, "h1", 0); setP (p, "h2", 0); setP (p, "h3", 1); setP (p, "time", 2000.0f);
+        p.prepareToPlay (fs, B);
+        AudioBuffer<float> buf (2, B); std::vector<float> out;
+        for (int k = 0; k < (int) (8.0 * fs / B); ++k)
+        {
+            buf.clear(); if (k == 0) { buf.setSample (0, 0, 0.8f); buf.setSample (1, 0, 0.8f); }
+            p.processBlock (buf, midi);
+            for (int i = 0; i < B; ++i) out.push_back (buf.getSample (0, i));
+        }
+        // énergie par tranches de 50 ms jusqu'à 1,9 s (avant l'écho de 2 s)
+        double e0 = -1, t60 = -1; bool nan = false;
+        for (size_t i = 0; i < out.size(); ++i) if (! std::isfinite (out[i])) nan = true;
+        std::vector<double> sl;
+        for (int w = 0; w < 38; ++w) { double e = 0; for (int i = 0; i < (int) (0.05 * fs); ++i) { const double v = out[(size_t) (w * 0.05 * fs) + (size_t) i]; e += v * v; } sl.push_back (10 * std::log10 (e + 1e-30)); }
+        e0 = *std::max_element (sl.begin(), sl.end());
+        for (int w = 0; w < 38; ++w) if (sl[(size_t) w] < e0 - 30.0 && t60 < 0) t60 = 2.0 * w * 0.05;   // -30 dB x 2
+        std::cout << "  RT60 ~ " << String (t60, 2) << " s" << (nan ? "  NaN !" : "") << "\n";
+    }
+    std::cout << "== Diffusion : le niveau des repetitions ne change pas (sinus 1 kHz, fb 80 %) ==\n";
+    for (float d : { 0.0f, 50.0f, 100.0f })
+    {
+        TimelessProcessor p; p.setPlayConfigDetails (2, 2, fs, B); setP (p, "oversampling", (float) gOs);
+        setP (p, "machine", (float) tl::mUltra); setP (p, "mod", 0.0f); setP (p, "feedback", 80.0f); setP (p, "diffuse", d);
+        setP (p, "time", 300.0f); setP (p, "mix", 100.0f); setP (p, "killDry", 1.0f);
+        p.prepareToPlay (fs, B);
+        AudioBuffer<float> buf (2, B); double e = 0, ein = 0;
+        for (int k = 0; k < (int) (4.0 * fs / B); ++k)
+        {
+            for (int i = 0; i < B; ++i) { const int nn = k * B + i; const float v = nn < (int) (0.1 * fs) ? (float) (0.2 * std::sin (2 * MathConstants<double>::pi * 1000.0 * nn / fs)) : 0.0f; buf.setSample (0, i, v); buf.setSample (1, i, v); ein += v * v; }
+            p.processBlock (buf, midi);
+            for (int i = 0; i < B; ++i) e += (double) buf.getSample (0, i) * buf.getSample (0, i);
+        }
+        std::cout << "  Diffuse " << String ((int) d).paddedLeft (' ', 3) << " %  energie de l'echo " << String (10 * std::log10 (e / ein), 2) << " dB\n";
+    }
+    std::cout << "== Changement de suréchantillonnage en lecture : saut maximal entre deux echantillons ==\n";
+    {
+        TimelessProcessor p; p.setPlayConfigDetails (2, 2, fs, B); setP (p, "oversampling", 1.0f);
+        setP (p, "machine", (float) tl::mUltra); setP (p, "mix", 50.0f);
+        p.prepareToPlay (fs, B);
+        AudioBuffer<float> buf (2, B); double ph = 0, worst = 0, prev = 0;
+        for (int k = 0; k < (int) (3.0 * fs / B); ++k)
+        {
+            if (k == 200) setP (p, "oversampling", 2.0f);
+            if (k == 400) setP (p, "oversampling", 0.0f);
+            for (int i = 0; i < B; ++i) { const float v = (float) (0.3 * std::sin (ph)); ph += 2 * MathConstants<double>::pi * 220.0 / fs; buf.setSample (0, i, v); buf.setSample (1, i, v); }
+            p.processBlock (buf, midi);
+            for (int i = 0; i < B; ++i) { const double v = buf.getSample (0, i); if (k > 10 && std::abs (v - prev) > worst) { worst = std::abs (v - prev); std::cout << "   k=" << k << " i=" << i << " d=" << worst << "\n"; } prev = v; }
+        }
+        std::cout << "  saut max " << String (worst, 4) << " (sinus 220 Hz a 0,3 : pente naturelle " << String (0.3 * 2 * MathConstants<double>::pi * 220.0 / fs * 1.5, 4) << ")\n";
+    }
+}
+
 int main (int argc, char** argv)
 {
     ScopedJuceInitialiser_GUI init;
+    for (int a = 1; a < argc; ++a) if (String (argv[a]).startsWith ("os=")) gOs = String (argv[a]).getTrailingIntValue();
     if (argc > 1 && String (argv[1]) == "analyse") { analyse(); return 0; }
+    if (argc > 1 && String (argv[1]) == "extras") { extras(); return 0; }
     const bool shotsOnly = argc > 1 && String (argv[1]) == "shots";
     const double fs = 48000.0; const int B = 256;
     MidiBuffer midi;
@@ -150,7 +234,7 @@ int main (int argc, char** argv)
         std::cout << "== Impulsion, TIME 300 ms, feedback 0, 100 % wet ==\n";
         for (int m = 0; m < tl::numMachines; ++m)
         {
-            TimelessProcessor p; p.setPlayConfigDetails (2, 2, fs, B);
+            TimelessProcessor p; p.setPlayConfigDetails (2, 2, fs, B); setP (p, "oversampling", (float) gOs);
             setP (p, "machine", (float) m); setP (p, "time", 300.0f); setP (p, "feedback", 0.0f); setP (p, "mix", 100.0f); setP (p, "killDry", 1.0f);
             setP (p, "age", 0.0f); setP (p, "mod", 0.0f);
             if (tl::machine (m).heads > 1) { setP (p, "h1", 0); setP (p, "h2", 0); setP (p, "h3", tl::machine (m).heads == 3 ? 1.0f : 0.0f); setP (p, "h4", tl::machine (m).heads == 4 ? 1.0f : 0.0f); }
@@ -173,7 +257,7 @@ int main (int argc, char** argv)
         std::cout << "== Sinus 1 kHz -12 dBFS, 1 passage : niveau de l'echo ==\n";
         for (int m = 0; m < tl::numMachines; ++m)
         {
-            TimelessProcessor p; p.setPlayConfigDetails (2, 2, fs, B);
+            TimelessProcessor p; p.setPlayConfigDetails (2, 2, fs, B); setP (p, "oversampling", (float) gOs);
             setP (p, "machine", (float) m); setP (p, "time", 100.0f); setP (p, "feedback", 0.0f); setP (p, "mix", 100.0f); setP (p, "killDry", 1.0f);
             setP (p, "age", 0.0f); setP (p, "mod", 0.0f);
             p.prepareToPlay (fs, B);
@@ -194,7 +278,7 @@ int main (int argc, char** argv)
             float worst = 0; bool nan = false;
             for (int st = 0; st < 4; ++st)
             {
-                TimelessProcessor p; p.setPlayConfigDetails (2, 2, fs, B);
+                TimelessProcessor p; p.setPlayConfigDetails (2, 2, fs, B); setP (p, "oversampling", (float) gOs);
                 setP (p, "machine", (float) m); setP (p, "time", 180.0f); setP (p, "feedback", 120.0f); setP (p, "mix", 100.0f); setP (p, "stereo", (float) st);
                 setP (p, "h1", 1); setP (p, "h2", 1); setP (p, "h3", 1); setP (p, "h4", 1);
                 p.prepareToPlay (fs, B);
@@ -214,7 +298,7 @@ int main (int argc, char** argv)
         std::cout << "== Charge processeur (48 kHz stereo, 4 tetes, modulation) ==\n";
         for (int m = 0; m < tl::numMachines; ++m)
         {
-            TimelessProcessor p; p.setPlayConfigDetails (2, 2, fs, B);
+            TimelessProcessor p; p.setPlayConfigDetails (2, 2, fs, B); setP (p, "oversampling", (float) gOs);
             setP (p, "machine", (float) m); setP (p, "h1", 1); setP (p, "h2", 1); setP (p, "h3", 1); setP (p, "h4", 1); setP (p, "duck", 50.0f);
             p.prepareToPlay (fs, B);
             TestGuitar gt (fs); AudioBuffer<float> buf (2, B);
@@ -229,7 +313,7 @@ int main (int argc, char** argv)
 
         //-------------------------------------------------------------- 4. bypass : sortie = entrée exacte (TRAILS coupé)
         {
-            TimelessProcessor p; p.setPlayConfigDetails (2, 2, fs, B);
+            TimelessProcessor p; p.setPlayConfigDetails (2, 2, fs, B); setP (p, "oversampling", (float) gOs);
             setP (p, "power", 0.0f); setP (p, "trails", 0.0f); p.prepareToPlay (fs, B);
             AudioBuffer<float> buf (2, B); double diff = 0;
             for (int k = 0; k < 400; ++k)
@@ -246,7 +330,7 @@ int main (int argc, char** argv)
     //-------------------------------------------------------------- 5. captures
     auto shot = [&] (int preset, const String& name, std::function<void (TimelessProcessor&)> tweak)
     {
-        TimelessProcessor p; p.setPlayConfigDetails (2, 2, fs, B);
+        TimelessProcessor p; p.setPlayConfigDetails (2, 2, fs, B); setP (p, "oversampling", (float) gOs);
         p.loadFactoryPreset (preset);
         if (tweak) tweak (p);
         p.prepareToPlay (fs, B);
